@@ -74,6 +74,14 @@ The compiled mod JAR is placed in:
 build/libs/hivemind-1.0.0.jar
 ```
 
+### Auto-Deployment
+Every time you run `.\gradlew.bat build` or `.\gradlew.bat jar` (or explicitly `.\gradlew.bat deployMod`), the built JAR is automatically copied into:
+```
+C:\Users\user\AppData\Roaming\PrismLauncher\instances\26.2 RPG REFERENCE\minecraft\mods
+```
+Any older versions of `hivemind-*.jar` in the target directory are automatically cleaned up first.
+The target path can be configured in [gradle.properties](file:///c:/Users/user/Desktop/hivemind/gradle.properties) via `deploy_dir`.
+
 ---
 
 ## Testing / Usage
