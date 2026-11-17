@@ -1,6 +1,7 @@
 package com.example.hivemind.client;
 
 import com.example.hivemind.HivemindMod;
+import com.example.hivemind.detector.GoldDetector;
 import com.example.hivemind.manager.HivemindManager;
 import com.example.hivemind.network.HivemindNetworkManager;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -12,12 +13,13 @@ import org.lwjgl.glfw.GLFW;
 
 public class HivemindClientMod implements ClientModInitializer {
 	public static KeyMapping TOGGLE_HIVEMIND_KEY;
+	public static KeyMapping TOGGLE_GOLD_DETECTOR_KEY;
 
 	@Override
 	public void onInitializeClient() {
 		HivemindMod.LOGGER.info("[Hivemind] Initializing Hivemind client mod...");
 
-		// Register F12 Keybinding (visible in Controls menu and triggers toggle)
+		// Register F12 Keybinding for Hivemind toggle
 		TOGGLE_HIVEMIND_KEY = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.hivemind.toggle",
 				InputConstants.Type.KEYSYM,
@@ -25,16 +27,28 @@ public class HivemindClientMod implements ClientModInitializer {
 				KeyMapping.Category.MISC
 		));
 
-		// Tick event: controller broadcasts inputs, follower applies inputs
+		// Register 'G' Keybinding for Gold Detector toggle
+		TOGGLE_GOLD_DETECTOR_KEY = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.hivemind.gold_detector",
+				InputConstants.Type.KEYSYM,
+				GLFW.GLFW_KEY_G,
+				KeyMapping.Category.MISC
+		));
+
+		// Start tick event: controller broadcasts inputs, follower applies inputs
 		ClientTickEvents.START_CLIENT_TICK.register(client -> {
 			HivemindManager.getInstance().onClientTick(client);
 		});
 
-		// End tick: check KeyMapping consumption as well
+		// End tick event: check keybindings & tick gold detector
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			while (TOGGLE_HIVEMIND_KEY.consumeClick()) {
 				HivemindManager.getInstance().toggleHivemind();
 			}
+			while (TOGGLE_GOLD_DETECTOR_KEY.consumeClick()) {
+				GoldDetector.getInstance().toggle();
+			}
+			GoldDetector.getInstance().tick(client);
 		});
 
 		// Initialize local network server discovery / election and connect

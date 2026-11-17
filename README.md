@@ -26,6 +26,14 @@ A peer-to-peer localhost input cloning mod for **Minecraft 26.2** using **Fabric
   * **Hotbar Synchronization**: Switching active hotbar slots (0–8) synchronizes across followers so all instances hold corresponding tools or blocks.
 * **Stop Hivemind Mode**: Pressing **`F12`** on **any** client (the controller, the server client, or any follower) immediately stops Hivemind mode for all clients, returning everyone to normal independent controls and safely releasing all keys.
 
+### 3. Gold Block Proximity Detector (50-Block Radius)
+* Continuously scans a **50-block spherical radius** around the player for `Blocks.GOLD_BLOCK`.
+* **Zero Lag ($O(1)$ Palette Culling)**: Uses Minecraft's chunk section palette (`section.maybeHas(...)`) to instantly skip chunks/sections without gold blocks, introducing zero frame drops.
+* **Proximity Beep**:
+  * Emits an audible "beep" (`NOTE_BLOCK_PLING`) whenever a gold block is within 50 blocks.
+  * Beep frequency and pitch scale with proximity (higher pitch and faster beeps the closer you get).
+* **Toggleable**: Press **`G`** (rebindable in Controls) to enable or disable the Gold Detector on demand.
+
 ---
 
 ## Architecture Overview
