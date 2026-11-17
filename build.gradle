@@ -71,6 +71,31 @@ jar {
 	}
 }
 
+def deployDir = project.findProperty('deploy_dir') ?: "C:/Users/user/AppData/Roaming/PrismLauncher/instances/26.2 RPG REFERENCE/minecraft/mods"
+File targetDirFile = file(deployDir)
+
+tasks.register('deployMod', Copy) {
+	group = 'distribution'
+	description = 'Deploys the mod JAR into the specified Minecraft mods directory.'
+	dependsOn jar
+	from jar.archiveFile
+	into targetDirFile
+
+	doFirst {
+		if (targetDirFile.exists()) {
+			targetDirFile.listFiles({ dir, name -> name.startsWith("hivemind-") && name.endsWith(".jar") } as FilenameFilter)?.each {
+				it.delete()
+			}
+		}
+	}
+
+	doLast {
+		println "[Hivemind] Auto-deployed mod JAR to ${targetDirFile.absolutePath}"
+	}
+}
+
+jar.finalizedBy 'deployMod'
+
 // configure the maven publication
 publishing {
 	publications {
