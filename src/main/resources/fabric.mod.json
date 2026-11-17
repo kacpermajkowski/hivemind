@@ -1,0 +1,37 @@
+{
+	"schemaVersion": 1,
+	"id": "hivemind",
+	"version": "${version}",
+	"name": "Hivemind",
+	"description": "Localhost P2P Hivemind mod for synchronized movement, attack, place, and break inputs across multiple Minecraft 26.2 instances.",
+	"authors": [
+		"Antigravity"
+	],
+	"contact": {
+		"homepage": "https://fabricmc.net/"
+	},
+	"license": "MIT",
+	"icon": "assets/hivemind/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.example.hivemind.HivemindMod"
+		],
+		"client": [
+			"com.example.hivemind.client.HivemindClientMod"
+		]
+	},
+	"mixins": [
+		"hivemind.mixins.json",
+		{
+			"config": "hivemind.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

@@ -1,0 +1,16 @@
+{
+	"required": true,
+	"package": "com.example.hivemind.mixin.client",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"MinecraftAccessor",
+		"ClientInputAccessor",
+		"MinecraftMixin",
+		"KeyboardInputMixin",
+		"KeyboardHandlerMixin",
+		"MouseHandlerMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}
