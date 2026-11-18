@@ -56,7 +56,14 @@ A peer-to-peer localhost input cloning mod for **Minecraft 26.2** using **Fabric
 ```
 
 * **Zero Polling & Sub-millisecond Latency**: Uses TCP sockets with `TCP_NODELAY` enabled over localhost loopback for instantaneous input replication.
-* **Background Window Unpausing**: Injects via Mixins into Minecraft's `pauseGame` and `MouseHandler` so background/unfocused follower instances never pause or stop mining when the user focuses the controller window.
+* **Deterministic Lockstep Tick Queue & Jitter Buffer**:
+  * Eliminates packet bursts and skipped ticks caused by Windows timer jitter.
+  * Every input tick is tagged with a monotonic sequence number. Followers buffer 4 ticks (~200ms) to guarantee every jump, attack click, place action, and movement impulse executes deterministically in exact order without loss.
+  * Adaptive catch-up ensures followers never lag behind during micro-stutters.
+* **Proportional Position & Velocity Alignment**:
+  * Dynamically tracks relative offsets and counteracts physics/friction drift with gentle velocity corrections.
+  * Automatically snaps position if distance error exceeds 1.5 blocks, preventing followers from getting stuck.
+* **Background Window Unpausing & Cursor Isolation**: Injects via Mixins into Minecraft's `pauseGame` and `MouseHandler` so background/unfocused follower instances never pause, drop mouse grab, or suffer cursor-induced head rotation.
 
 ---
 

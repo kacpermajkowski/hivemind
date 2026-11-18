@@ -9,8 +9,10 @@ import com.example.hivemind.network.StateData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.UUID;
+import java.util.concurrent.ConcurrentSkipListMap;
 
 public class HivemindManager {
 	private static final HivemindManager INSTANCE = new HivemindManager();
@@ -22,9 +24,18 @@ public class HivemindManager {
 	private volatile String currentControllerId = "";
 	private volatile String currentControllerName = "";
 
-	private volatile InputData latestFollowerInput = null;
+	// Controller state
+	private long controllerSequence = 0;
 	private volatile boolean pendingAttackClick = false;
 	private volatile boolean pendingUseClick = false;
+
+	// Follower lockstep jitter-buffer & sync state
+	public static final int TARGET_BUFFER_TICKS = 4; // 4 ticks = ~200ms of jitter buffer for rock-solid sync
+	private final ConcurrentSkipListMap<Long, InputData> tickBuffer = new ConcurrentSkipListMap<>();
+	private long lastExecutedSequence = -1;
+	private boolean buffering = true;
+	private Vec3 initialOffset = null;
+	private volatile InputData currentTickInput = null;
 
 	private boolean wasAttacking = false;
 	private long lastToggleTime = 0;
@@ -60,8 +71,8 @@ public class HivemindManager {
 		return active && !localClientId.equals(currentControllerId);
 	}
 
-	public InputData getLatestFollowerInput() {
-		return latestFollowerInput;
+	public InputData getCurrentTickInput() {
+		return currentTickInput;
 	}
 
 	public synchronized void toggleHivemind() {
@@ -95,23 +106,26 @@ public class HivemindManager {
 		this.currentControllerId = state.controllerId;
 		this.currentControllerName = state.controllerName;
 
+		// Reset follower buffers and sequencing on any state transition
+		resetFollowerState();
+
 		if (state.active) {
 			if (isController()) {
+				controllerSequence = 0;
 				notifyPlayer("§a§l[Hivemind] Mode ENABLED§r§a - You are the CONTROLLER! Inputs cloned to others. (Press F12 to stop)");
 			} else {
-				notifyPlayer("§b§l[Hivemind] Mode ENABLED§r§b - Controlled by §f" + state.controllerName + "§b! (Press F12 to stop)");
+				notifyPlayer("§b§l[Hivemind] Mode ENABLED§r§b - Controlled by §f" + state.controllerName + "§b (Synchronized lockstep)! (Press F12 to stop)");
 			}
 		} else {
 			if (wasActive) {
 				notifyPlayer("§c§l[Hivemind] Mode DISABLED§r§c - Independent controls restored.");
 			}
-			resetFollowerInputs();
 		}
 	}
 
 	public void onInputReceived(InputData input) {
 		if (isFollower()) {
-			this.latestFollowerInput = input;
+			tickBuffer.put(input.sequence, input);
 		}
 	}
 
@@ -128,7 +142,7 @@ public class HivemindManager {
 	}
 
 	public void onClientTick(Minecraft mc) {
-		if (mc.player == null) return;
+		if (mc.player == null || mc.level == null) return;
 
 		if (isController()) {
 			tickController(mc);
@@ -138,6 +152,8 @@ public class HivemindManager {
 	}
 
 	private void tickController(Minecraft mc) {
+		long seq = controllerSequence++;
+
 		boolean forward = mc.options.keyUp.isDown();
 		boolean backward = mc.options.keyDown.isDown();
 		boolean left = mc.options.keyLeft.isDown();
@@ -159,7 +175,18 @@ public class HivemindManager {
 		float pitch = mc.player.getXRot();
 		int slot = mc.player.getInventory().getSelectedSlot();
 
+		double posX = mc.player.getX();
+		double posY = mc.player.getY();
+		double posZ = mc.player.getZ();
+
+		Vec3 deltaMove = mc.player.getDeltaMovement();
+		double motionX = deltaMove.x;
+		double motionY = deltaMove.y;
+		double motionZ = deltaMove.z;
+		boolean onGround = mc.player.onGround();
+
 		InputData input = new InputData(
+				seq,
 				localClientId,
 				forward,
 				backward,
@@ -174,7 +201,14 @@ public class HivemindManager {
 				attackClick,
 				useDown,
 				useClick,
-				slot
+				slot,
+				posX,
+				posY,
+				posZ,
+				motionX,
+				motionY,
+				motionZ,
+				onGround
 		);
 
 		HivemindClient client = HivemindNetworkManager.getInstance().getClient();
@@ -184,10 +218,48 @@ public class HivemindManager {
 	}
 
 	private void tickFollower(Minecraft mc) {
-		InputData data = this.latestFollowerInput;
-		if (data == null) return;
+		// 1. Initial Jitter Buffer accumulation
+		if (buffering) {
+			if (tickBuffer.size() >= TARGET_BUFFER_TICKS) {
+				buffering = false;
+				if (initialOffset == null && !tickBuffer.isEmpty()) {
+					InputData first = tickBuffer.firstEntry().getValue();
+					initialOffset = mc.player.position().subtract(first.posX, first.posY, first.posZ);
+					HivemindMod.LOGGER.info("[Hivemind] Lockstep follower synced with initial offset: {}", initialOffset);
+				}
+			} else {
+				currentTickInput = null;
+				return;
+			}
+		}
 
-		// 1. Sync KeyMappings so vanilla ticks work properly
+		// 2. Determine next tick sequence to execute
+		long nextSeq = (lastExecutedSequence == -1) ? tickBuffer.firstKey() : (lastExecutedSequence + 1);
+
+		// Handle missing sequence or sequence reset
+		if (!tickBuffer.containsKey(nextSeq)) {
+			if (tickBuffer.isEmpty()) {
+				// Buffer underrun: wait to accumulate buffer
+				buffering = true;
+				currentTickInput = null;
+				return;
+			} else if (tickBuffer.firstKey() > nextSeq + 5) {
+				// Sequence jumped forward (e.g. controller reconnected)
+				lastExecutedSequence = tickBuffer.firstKey() - 1;
+				nextSeq = tickBuffer.firstKey();
+			} else {
+				// Gap in packets: wait 1 tick for the packet to arrive
+				currentTickInput = null;
+				return;
+			}
+		}
+
+		// 3. Retrieve and execute the sequenced tick
+		InputData data = tickBuffer.remove(nextSeq);
+		lastExecutedSequence = nextSeq;
+		currentTickInput = data;
+
+		// 4. Update KeyMappings
 		mc.options.keyUp.setDown(data.forward);
 		mc.options.keyDown.setDown(data.backward);
 		mc.options.keyLeft.setDown(data.left);
@@ -198,7 +270,7 @@ public class HivemindManager {
 		mc.options.keyAttack.setDown(data.attackDown);
 		mc.options.keyUse.setDown(data.useDown);
 
-		// 2. Sync look rotation
+		// 5. Update exact orientation
 		mc.player.setYRot(data.yaw);
 		mc.player.setXRot(data.pitch);
 		mc.player.yRotO = data.yaw;
@@ -206,7 +278,7 @@ public class HivemindManager {
 		mc.player.yHeadRot = data.yaw;
 		mc.player.yBodyRot = data.yaw;
 
-		// 3. Sync hotbar slot
+		// 6. Update hotbar slot
 		if (data.selectedSlot >= 0 && data.selectedSlot < 9) {
 			if (mc.player.getInventory().getSelectedSlot() != data.selectedSlot) {
 				mc.player.getInventory().setSelectedSlot(data.selectedSlot);
@@ -216,7 +288,7 @@ public class HivemindManager {
 			}
 		}
 
-		// 4. Attack and Break inputs
+		// 7. Actions: Attack & Break
 		MinecraftAccessor mcAccessor = (MinecraftAccessor) mc;
 		if (data.attackClick) {
 			mcAccessor.setMissTime(0);
@@ -226,16 +298,14 @@ public class HivemindManager {
 		if (data.attackDown) {
 			mcAccessor.invokeContinueAttack(true);
 			wasAttacking = true;
-		} else {
-			if (wasAttacking) {
-				wasAttacking = false;
-				if (mc.gameMode != null) {
-					mc.gameMode.stopDestroyBlock();
-				}
+		} else if (wasAttacking) {
+			wasAttacking = false;
+			if (mc.gameMode != null) {
+				mc.gameMode.stopDestroyBlock();
 			}
 		}
 
-		// 5. Place and Use inputs
+		// 8. Actions: Place & Use
 		if (data.useClick) {
 			mcAccessor.setRightClickDelay(0);
 			mcAccessor.invokeStartUseItem();
@@ -243,11 +313,68 @@ public class HivemindManager {
 			if (mcAccessor.getRightClickDelay() == 0 && !mc.player.isUsingItem()) {
 				mcAccessor.invokeStartUseItem();
 			}
-		} else {
-			if (mc.player.isUsingItem() && mc.gameMode != null) {
-				mc.gameMode.releaseUsingItem(mc.player);
+		} else if (mc.player.isUsingItem() && mc.gameMode != null) {
+			mc.gameMode.releaseUsingItem(mc.player);
+		}
+
+		// 9. Precision Position & Velocity Sync
+		if (initialOffset != null) {
+			double targetX = data.posX + initialOffset.x;
+			double targetY = data.posY + initialOffset.y;
+			double targetZ = data.posZ + initialOffset.z;
+
+			double actualX = mc.player.getX();
+			double actualY = mc.player.getY();
+			double actualZ = mc.player.getZ();
+
+			double errX = targetX - actualX;
+			double errY = targetY - actualY;
+			double errZ = targetZ - actualZ;
+			double distSq = errX * errX + errY * errY + errZ * errZ;
+
+			if (distSq > 1.5 * 1.5) {
+				// Significant desync: hard snap to target position & velocity
+				mc.player.setPos(targetX, targetY, targetZ);
+				mc.player.setDeltaMovement(data.motionX, data.motionY, data.motionZ);
+				mc.player.setOnGround(data.onGround);
+			} else if (distSq > 0.0004) { // > 2cm drift
+				// Gentle proportional correction applied to velocity
+				Vec3 vel = mc.player.getDeltaMovement();
+				double k = 0.35;
+				double newVx = vel.x + errX * k;
+				double newVz = vel.z + errZ * k;
+				double newVy = (Math.abs(errY) > 0.05) ? (vel.y + errY * k) : vel.y;
+				mc.player.setDeltaMovement(newVx, newVy, newVz);
 			}
 		}
+
+		// 10. Catch-up mechanism if queue grows too large (e.g. follower tick lagged)
+		if (tickBuffer.size() > TARGET_BUFFER_TICKS + 4) {
+			long catchUpSeq = nextSeq + 1;
+			if (tickBuffer.containsKey(catchUpSeq)) {
+				InputData catchUp = tickBuffer.remove(catchUpSeq);
+				lastExecutedSequence = catchUpSeq;
+				currentTickInput = catchUp;
+				if (catchUp.attackClick) {
+					mcAccessor.setMissTime(0);
+					mcAccessor.invokeStartAttack();
+				}
+				if (catchUp.useClick) {
+					mcAccessor.setRightClickDelay(0);
+					mcAccessor.invokeStartUseItem();
+				}
+			}
+		}
+	}
+
+	public void resetFollowerState() {
+		initialOffset = null;
+		lastExecutedSequence = -1;
+		tickBuffer.clear();
+		buffering = true;
+		currentTickInput = null;
+		controllerSequence = 0;
+		resetFollowerInputs();
 	}
 
 	public void resetFollowerInputs() {
@@ -269,7 +396,6 @@ public class HivemindManager {
 			if (mc.player != null && mc.player.isUsingItem() && mc.gameMode != null) {
 				mc.gameMode.releaseUsingItem(mc.player);
 			}
-			latestFollowerInput = null;
 			wasAttacking = false;
 		});
 	}

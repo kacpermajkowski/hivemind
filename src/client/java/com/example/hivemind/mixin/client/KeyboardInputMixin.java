@@ -13,12 +13,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(KeyboardInput.class)
 public class KeyboardInputMixin {
-	@Inject(method = "tick", at = @At("RETURN"))
+	@Inject(method = "tick", at = @At("HEAD"), cancellable = true)
 	private void hivemind$onTick(CallbackInfo ci) {
 		if (HivemindManager.getInstance().isFollower()) {
-			InputData data = HivemindManager.getInstance().getLatestFollowerInput();
+			InputData data = HivemindManager.getInstance().getCurrentTickInput();
+			KeyboardInput input = (KeyboardInput) (Object) this;
+
 			if (data != null) {
-				KeyboardInput input = (KeyboardInput) (Object) this;
 				input.keyPresses = new Input(
 						data.forward,
 						data.backward,
@@ -32,7 +33,11 @@ public class KeyboardInputMixin {
 				float impulseZ = calculateImpulse(data.forward, data.backward);
 				float impulseX = calculateImpulse(data.left, data.right);
 				((ClientInputAccessor) input).setMoveVector(new Vec2(impulseX, impulseZ).normalized());
+			} else {
+				input.keyPresses = Input.EMPTY;
+				((ClientInputAccessor) input).setMoveVector(Vec2.ZERO);
 			}
+			ci.cancel();
 		}
 	}
 
