@@ -10,6 +10,13 @@ A peer-to-peer localhost input cloning mod for **Minecraft 26.2** using **Fabric
 * When a Minecraft client with this mod starts up, it checks if a Hivemind communication server is already listening on `127.0.0.1:25542`.
 * **If no server is found**: It automatically binds port `25542` and becomes the **Hivemind Server**.
 * **If a server is already running**: It immediately connects to the existing server as a client.
+* **Server Version Recognition & Compatibility Warnings**:
+  * During handshake (`PACKET_SERVER_HELLO`), the client inspects the server's protocol and SemVer version.
+  * **If the server is NEWER**: Informs the user immediately with a warning notice:
+    `[Hivemind] Notice: Found a Hivemind server on localhost, but its version is NEWER (Server: vX, You: vY). Please update your mod if you experience issues!`
+  * **If the server is OLDER**: Informs the user immediately:
+    `[Hivemind] Notice: Found a Hivemind server on localhost, but its version is OLDER (Server: vX, You: vY). The other instance should be updated!`
+  * Notifications queued while on the title or loading screens are automatically delivered as soon as the player enters a world.
 * **Failover / Self-Healing**: If the client hosting the Hivemind server is closed, the surviving clients automatically detect the disconnect, elect a new server by binding port `25542`, and reconnect seamlessly without interrupting gameplay.
 
 ### 2. Multi-Client Input Cloning (F12)

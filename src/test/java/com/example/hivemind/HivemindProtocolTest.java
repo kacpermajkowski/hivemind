@@ -147,4 +147,86 @@ public class HivemindProtocolTest {
 			Assertions.assertEquals(10.0, receivedData.get().posX, 0.0001);
 		}
 	}
+
+	@Test
+	public void testVersionComparison() {
+		// Newer comparisons
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.NEWER, HivemindProtocol.compareVersions("1.1.0", "1.0.0"));
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.NEWER, HivemindProtocol.compareVersions("2.0.0", "1.9.9"));
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.NEWER, HivemindProtocol.compareVersions("1.0.1", "1.0.0"));
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.NEWER, HivemindProtocol.compareVersions("v1.2.0", "1.1.0"));
+
+		// Older comparisons
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.OLDER, HivemindProtocol.compareVersions("1.0.0", "1.1.0"));
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.OLDER, HivemindProtocol.compareVersions("0.9.0", "1.0.0"));
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.OLDER, HivemindProtocol.compareVersions("1.0.0", "2.0.0"));
+
+		// Equal comparisons
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.EQUAL, HivemindProtocol.compareVersions("1.0.0", "1.0.0"));
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.EQUAL, HivemindProtocol.compareVersions("v1.0.0", "1.0.0"));
+		Assertions.assertEquals(HivemindProtocol.VersionRelation.EQUAL, HivemindProtocol.compareVersions("1.0.0+26.2", "1.0.0"));
+	}
+
+	@Test
+	public void testServerHelloHandshake() throws Exception {
+		try (ServerSocket serverSocket = new ServerSocket(0)) {
+			int testPort = serverSocket.getLocalPort();
+			CountDownLatch handshakeLatch = new CountDownLatch(1);
+			AtomicReference<String> receivedServerVersion = new AtomicReference<>();
+			AtomicReference<Integer> receivedServerProtocol = new AtomicReference<>();
+
+			Thread serverThread = new Thread(() -> {
+				try (Socket accepted = serverSocket.accept();
+				     DataOutputStream out = new DataOutputStream(accepted.getOutputStream());
+				     DataInputStream in = new DataInputStream(accepted.getInputStream())) {
+					// Server sends hello first
+					out.writeByte(HivemindProtocol.PACKET_SERVER_HELLO);
+					out.writeInt(2);
+					out.writeUTF("1.2.0");
+					out.flush();
+
+					// Server receives client hello
+					byte clientOp = in.readByte();
+					if (clientOp == HivemindProtocol.PACKET_CLIENT_HELLO) {
+						int proto = in.readInt();
+						String ver = in.readUTF();
+						String id = in.readUTF();
+						String name = in.readUTF();
+						handshakeLatch.countDown();
+					}
+				} catch (IOException e) {
+					e.printStackTrace();
+				}
+			});
+			serverThread.setDaemon(true);
+			serverThread.start();
+
+			try (Socket clientSocket = new Socket("127.0.0.1", testPort);
+			     DataOutputStream out = new DataOutputStream(clientSocket.getOutputStream());
+			     DataInputStream in = new DataInputStream(clientSocket.getInputStream())) {
+				// Client receives server hello
+				byte op = in.readByte();
+				Assertions.assertEquals(HivemindProtocol.PACKET_SERVER_HELLO, op);
+				receivedServerProtocol.set(in.readInt());
+				receivedServerVersion.set(in.readUTF());
+
+				// Client sends client hello
+				out.writeByte(HivemindProtocol.PACKET_CLIENT_HELLO);
+				out.writeInt(HivemindProtocol.CURRENT_PROTOCOL_VERSION);
+				out.writeUTF("1.0.0");
+				out.writeUTF("client-1");
+				out.writeUTF("Player1");
+				out.flush();
+			}
+
+			boolean completed = handshakeLatch.await(5, TimeUnit.SECONDS);
+			Assertions.assertTrue(completed);
+			Assertions.assertEquals("1.2.0", receivedServerVersion.get());
+			Assertions.assertEquals(2, receivedServerProtocol.get());
+
+			// Recognize that server is NEWER
+			HivemindProtocol.VersionRelation relation = HivemindProtocol.compareVersions(receivedServerVersion.get(), "1.0.0");
+			Assertions.assertEquals(HivemindProtocol.VersionRelation.NEWER, relation);
+		}
+	}
 }

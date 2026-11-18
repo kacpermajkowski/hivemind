@@ -37,8 +37,10 @@ public class HivemindClient {
 			out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
 			connected = true;
 
-			// Send Hello handshake
+			// Send Hello handshake with version info
 			out.writeByte(HivemindProtocol.PACKET_CLIENT_HELLO);
+			out.writeInt(HivemindProtocol.CURRENT_PROTOCOL_VERSION);
+			out.writeUTF(HivemindProtocol.getModVersion());
 			out.writeUTF(clientId);
 			out.writeUTF(playerName != null ? playerName : "Player");
 			out.flush();
@@ -86,6 +88,11 @@ public class HivemindClient {
 			while (connected && !socket.isClosed()) {
 				byte opcode = in.readByte();
 				switch (opcode) {
+					case HivemindProtocol.PACKET_SERVER_HELLO -> {
+						int serverProtocol = in.readInt();
+						String serverVersion = in.readUTF();
+						handleServerVersion(serverProtocol, serverVersion);
+					}
 					case HivemindProtocol.PACKET_STATE_CHANGE -> {
 						StateData state = StateData.read(in);
 						HivemindManager.getInstance().onStateChange(state);
@@ -106,6 +113,22 @@ public class HivemindClient {
 			// Disconnected
 		} finally {
 			disconnect();
+		}
+	}
+
+	private void handleServerVersion(int serverProtocol, String serverVersion) {
+		String localVersion = HivemindProtocol.getModVersion();
+		HivemindProtocol.VersionRelation relation = HivemindProtocol.compareVersions(serverVersion, localVersion);
+
+		if (relation == HivemindProtocol.VersionRelation.NEWER) {
+			HivemindMod.LOGGER.warn("[Hivemind] Found Hivemind server on localhost, but its version ({}) is NEWER than local version ({})!", serverVersion, localVersion);
+			HivemindManager.getInstance().notifyPlayer("§e§l[Hivemind] Notice:§r§e Found a Hivemind server on localhost, but its version is §cNEWER §e(Server: v" + serverVersion + ", You: v" + localVersion + "). Please update your mod if you experience issues!");
+		} else if (relation == HivemindProtocol.VersionRelation.OLDER) {
+			HivemindMod.LOGGER.warn("[Hivemind] Found Hivemind server on localhost, but its version ({}) is OLDER than local version ({})!", serverVersion, localVersion);
+			HivemindManager.getInstance().notifyPlayer("§e§l[Hivemind] Notice:§r§e Found a Hivemind server on localhost, but its version is §6OLDER §e(Server: v" + serverVersion + ", You: v" + localVersion + "). The other instance should be updated!");
+		} else {
+			HivemindMod.LOGGER.info("[Hivemind] Connected to Hivemind server on localhost with matching version (v{}).", serverVersion);
+			HivemindManager.getInstance().notifyPlayer("§7[Hivemind] Connected to existing Hivemind server (v" + serverVersion + ").");
 		}
 	}
 

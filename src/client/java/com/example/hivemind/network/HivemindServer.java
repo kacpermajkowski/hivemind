@@ -1,13 +1,13 @@
 package com.example.hivemind.network;
 
 import com.example.hivemind.HivemindMod;
+import com.example.hivemind.manager.HivemindManager;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.List;
@@ -30,7 +30,7 @@ public class HivemindServer {
 		Thread acceptThread = new Thread(this::runAcceptLoop, "Hivemind-Server-Accept");
 		acceptThread.setDaemon(true);
 		acceptThread.start();
-		HivemindMod.LOGGER.info("[Hivemind] Server listening on localhost:{}", serverSocket.getLocalPort());
+		HivemindMod.LOGGER.info("[Hivemind] Server listening on localhost:{} (v{})", serverSocket.getLocalPort(), HivemindProtocol.getModVersion());
 	}
 
 	private void runAcceptLoop() {
@@ -143,16 +143,36 @@ public class HivemindServer {
 				in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
 				out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
 
-				// Send initial current state upon connecting
+				// 1. Send Server Hello with version info as the very first packet
+				out.writeByte(HivemindProtocol.PACKET_SERVER_HELLO);
+				out.writeInt(HivemindProtocol.CURRENT_PROTOCOL_VERSION);
+				out.writeUTF(HivemindProtocol.getModVersion());
+				out.flush();
+
+				// 2. Send initial current state upon connecting
 				sendState(new StateData(hivemindActive, currentControllerId, currentControllerName));
 
 				while (connected && running) {
 					byte opcode = in.readByte();
 					switch (opcode) {
 						case HivemindProtocol.PACKET_CLIENT_HELLO -> {
+							int clientProtocol = in.readInt();
+							String clientVersion = in.readUTF();
 							this.clientId = in.readUTF();
 							this.playerName = in.readUTF();
-							HivemindMod.LOGGER.info("[Hivemind] Registered client: {} ({})", playerName, clientId);
+
+							String serverVersion = HivemindProtocol.getModVersion();
+							HivemindProtocol.VersionRelation relation = HivemindProtocol.compareVersions(clientVersion, serverVersion);
+
+							if (relation == HivemindProtocol.VersionRelation.OLDER) {
+								HivemindMod.LOGGER.warn("[Hivemind] Client '{}' connected, but their version ({}) is OLDER than server ({})!", playerName, clientVersion, serverVersion);
+								HivemindManager.getInstance().notifyPlayer("§e[Hivemind] Client '§f" + playerName + "§e' connected, but their mod version is §6OLDER §e(Client: v" + clientVersion + ", Server: v" + serverVersion + ").");
+							} else if (relation == HivemindProtocol.VersionRelation.NEWER) {
+								HivemindMod.LOGGER.warn("[Hivemind] Client '{}' connected, but their version ({}) is NEWER than server ({})!", playerName, clientVersion, serverVersion);
+								HivemindManager.getInstance().notifyPlayer("§e[Hivemind] Client '§f" + playerName + "§e' connected, but their mod version is §cNEWER §e(Client: v" + clientVersion + ", Server: v" + serverVersion + ").");
+							} else {
+								HivemindMod.LOGGER.info("[Hivemind] Registered client: {} ({}) with matching version v{}", playerName, clientId, clientVersion);
+							}
 						}
 						case HivemindProtocol.PACKET_STATE_CHANGE -> {
 							StateData state = StateData.read(in);

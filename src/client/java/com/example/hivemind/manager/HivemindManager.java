@@ -39,6 +39,7 @@ public class HivemindManager {
 
 	private boolean wasAttacking = false;
 	private long lastToggleTime = 0;
+	private final java.util.Queue<String> pendingNotifications = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
 	public static HivemindManager getInstance() {
 		return INSTANCE;
@@ -143,6 +144,14 @@ public class HivemindManager {
 
 	public void onClientTick(Minecraft mc) {
 		if (mc.player == null || mc.level == null) return;
+
+		// Flush any pending notifications queued prior to world load
+		if (!pendingNotifications.isEmpty()) {
+			while (!pendingNotifications.isEmpty()) {
+				String msg = pendingNotifications.poll();
+				mc.player.sendSystemMessage(Component.literal(msg));
+			}
+		}
 
 		if (isController()) {
 			tickController(mc);
@@ -406,6 +415,7 @@ public class HivemindManager {
 			if (mc.player != null) {
 				mc.player.sendSystemMessage(Component.literal(message));
 			} else {
+				pendingNotifications.add(message);
 				HivemindMod.LOGGER.info(message);
 			}
 		});
