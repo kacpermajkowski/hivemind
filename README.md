@@ -1,3 +1,6 @@
+> [!NOTE]
+> 🤖 AI-generated prompt-first. Tested for my own use, not manually reviewed line by line. See [`PROMPTS.md`](./PROMPTS.md).
+
 # Hivemind - Minecraft Fabric 26.2 Mod
 
 A peer-to-peer localhost input cloning mod for **Minecraft 26.2** using **Fabric Loader (0.20.1+)** and **Fabric API (0.161.0+26.2)** on **Java 25**.
